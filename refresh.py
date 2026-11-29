@@ -28,7 +28,7 @@ def refresh():
             n=futures[f]
             try:
                 s,src=f.result(); out[n]=pack(s,src)
-            except Exception as e: errors[n]=type(e).__name__+': '+('Request failed; check network and endpoint' if isinstance(e, requests.RequestException) else str(e)[:300])
+            except Exception as e: errors[n]=type(e).__name__+': '+(str(e)[:300])
     for p in PAIRS:
         deps=['FX '+p,'Korea CPI','CPI '+p]
         try:
