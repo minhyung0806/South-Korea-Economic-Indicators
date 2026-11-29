@@ -1,1 +1,25 @@
+name: Refresh official data
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '20 0,6,12,18 * * *'
+permissions:
+  contents: write
+concurrency: refresh-data
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python refresh.py
+      - run: |
+          git config user.name 'data-refresh'
+          git config user.email 'data-refresh@users.noreply.github.com'
+          git add snapshot.json
+          git diff --cached --quiet || git commit -m 'Refresh official observations'
+          git push
 
