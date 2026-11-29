@@ -52,8 +52,8 @@ def korean_cpi(): return cpi('KOR')
 def foreign_cpi(pair): return cpi({'USD':'USA','JPY':'JPN','CNY':'CHN','EUR':'EA20'}[pair])
 
 def rate():
-    url='https://stats.bis.org/api/v1/data/BIS,WS_CBPOL,1.0/D.KR'
-    d=csv(url,{'startPeriod':START},{'Accept':'text/csv'})
+    url='https://stats.bis.org/api/v2/data/dataflow/BIS/WS_CBPOL/1.0/D.KR'
+    d=csv(url,{'startPeriod':START,'format':'csv'})
     return series(d,'D'),'BIS · WS_CBPOL D.KR · BOK policy rate'
 
 def ecb(currency):
@@ -73,28 +73,25 @@ def fx(pair):
     return (krw if pair=='EUR' else cross_rate(krw,ecb(pair))), 'ECB EXR · daily KRW/EUR'+('' if pair=='EUR' else ' divided by '+pair+'/EUR')
 
 def trade():
-    # Preview endpoint. Batch months by year; public API may reject multi-period requests.
-    cutoff=pd.Timestamp(datetime.now(ZoneInfo('Asia/Seoul')).date()).replace(day=1)-pd.Timedelta(days=1)
-    months=pd.period_range('2014-01',cutoff,freq='M')
-    rows=[]
-    url='https://comtradeapi.un.org/public/v1/preview/C/M/HS'
-    def fetch(periods):
-        j=get(url,params={'period':','.join(periods),'reporterCode':'410','partnerCode':'0','partner2Code':'0','cmdCode':'TOTAL','flowCode':'X,M','customsCode':'C00','motCode':'0','maxRecords':500}).json()
-        if not isinstance(j.get('data'),list): raise ValueError('Unexpected Comtrade response')
-        return j['data']
-    for y in sorted(set(months.year)):
-        periods=[p.strftime('%Y%m') for p in months if p.year==y]
-        batch=fetch(periods)
-        # Refuse silent truncation for historical years.
-        if y<cutoff.year and len({str(r['period']) for r in batch})!=len(periods):
-            raise ValueError('Comtrade preview did not return all historical months; public endpoint may restrict batch queries')
-        rows.extend(batch)
-        time.sleep(0.5)
-    d=pd.DataFrame(rows)
-    if d.empty: raise ValueError('No trade observations')
-    d=d[(d.reporterCode.astype(str)=='410')&(d.partnerCode.astype(str)=='0')&(d.cmdCode.astype(str)=='TOTAL')&d.flowCode.isin(['X','M'])]
-    d['primaryValue']=pd.to_numeric(d.primaryValue,errors='coerce')
-    p=d.pivot(index='period',columns='flowCode',values='primaryValue').dropna(subset=['X','M'])
-    s=(p.X-p.M)/1e9; s.index=pd.to_datetime(s.index.astype(str),format='%Y%m')
-    if s.empty: raise ValueError('No matched trade observations')
-    return s.sort_index(),'UN Comtrade · Korea reporter 410 · World · TOTAL · exports minus imports (USD billions)'
+    # OECD IMTS: retrieve Korea monthly USD series, then filter explicit dimensions.
+    flow='OECD.SDD.TPS,DSD_IMTS@DF_IMTS,1.0'
+    key='KOR....M.USD_EXC.N.'
+    # Use broad query if dimension order differs; filter using named columns.
+    filters={'REF_AREA':'KOR','COUNTERPART_AREA':'W','UNIT_MEASURE':'USD_EXC',
+             'TRADE_FLOW':'TB','PRODUCT_TYPE':'C','ADJUSTMENT':'N',
+             'TRANSFORMATION':'N','FREQ':'M'}
+    try:
+        d=oecd(flow,key,'2014-01')
+        for k,v in filters.items(): d=d[d[k].astype(str)==v]
+        s=series(d,'M')
+        # USD observations may carry a scale multiplier.
+        mult=pd.to_numeric(d['UNIT_MULT'],errors='raise') if 'UNIT_MULT' in d else pd.Series(0,index=d.index)
+        d=d.copy(); d['OBS_VALUE']=pd.to_numeric(d.OBS_VALUE,errors='coerce')*10.0**mult/1e9
+        return series(d,'M'),'OECD IMTS · Korea/world merchandise trade balance · NSA · USD billions'
+    except (requests.RequestException, ValueError, KeyError):
+        # Official Federal Reserve distribution of the identical OECD series.
+        code='XTNTVA01KRM667N'
+        d=csv('https://fred.stlouisfed.org/graph/fredgraph.csv',{'id':code,'cosd':START})
+        d=d.rename(columns={d.columns[0]:'TIME_PERIOD',code:'OBS_VALUE'})
+        d['OBS_VALUE']=pd.to_numeric(d.OBS_VALUE,errors='coerce')/1e9
+        return series(d,'M'),'OECD IMTS via Federal Reserve FRED · XTNTVA01KRM667N · NSA · USD billions'
